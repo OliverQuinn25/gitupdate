@@ -1,0 +1,168 @@
+<!DOCTYPE html>
+<html lang="pt-PT">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>ZIP para GitHub</title>
+  <meta name="description" content="Envia um ficheiro ZIP para um repositório do GitHub num único commit.">
+
+  <!--
+    Política de segurança (CSP): é a principal proteção do token.
+    Só corre código alojado junto da app e só há ligações a api.github.com.
+    Mesmo que um script malicioso entrasse na página, o navegador bloqueava
+    o envio de dados para qualquer outro servidor.
+  -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; manifest-src 'self'; worker-src 'self'; connect-src 'self' https://api.github.com; base-uri 'none'; form-action 'none'">
+  <meta name="referrer" content="no-referrer">
+
+  <!-- Caminhos sempre relativos: o GitHub Pages serve a app em /nome-do-repo/ -->
+  <link rel="manifest" href="manifest.json">
+  <link rel="icon" href="icon-192.png" type="image/png">
+  <link rel="apple-touch-icon" href="apple-touch-icon.png">
+  <meta name="theme-color" content="#101418">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="ZIP para GitHub">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="topo">
+    <h1>ZIP para GitHub</h1>
+    <button id="btnInstalar" class="discreto" type="button" hidden>Instalar</button>
+  </header>
+
+  <main>
+    <noscript><p class="aviso erro">Esta app precisa de JavaScript ativo.</p></noscript>
+    <p id="avisoGeral" class="aviso erro" role="alert" hidden></p>
+
+    <!-- 1. Conta -->
+    <section aria-labelledby="tConta">
+      <h2 id="tConta">Conta</h2>
+
+      <form id="formToken" autocomplete="off">
+        <label for="token">Personal Access Token</label>
+        <div class="linha">
+          <input id="token" type="password" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="github_pat_… ou ghp_…">
+          <button id="btnVer" class="secundario" type="button" aria-pressed="false">Ver</button>
+        </div>
+        <label class="opcao">
+          <input id="guardarToken" type="checkbox">
+          <span>Guardar o token neste navegador</span>
+        </label>
+        <p class="nota">O token nunca é enviado para servidores terceiros, apenas para <b>api.github.com</b>. Se o guardares, fica no localStorage deste navegador, sem cifra. Não o faças num telemóvel partilhado.</p>
+        <button id="btnEntrar" class="principal" type="submit">Entrar</button>
+        <details>
+          <summary>Como criar um token</summary>
+          <p><a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener noreferrer">Fine-grained</a> (recomendado): escolhe só os repositórios que vais atualizar e dá a permissão <b>Contents: Read and write</b>. Se o ZIP incluir ficheiros em <code>.github/workflows/</code>, junta <b>Workflows: Read and write</b>.</p>
+          <p><a href="https://github.com/settings/tokens/new" target="_blank" rel="noopener noreferrer">Classic</a>: ativa o scope <b>repo</b> (e <b>workflow</b>, no mesmo caso).</p>
+        </details>
+      </form>
+
+      <div id="contaAtiva" class="linha resumo" hidden>
+        <div><strong id="nomeConta"></strong><small id="estadoToken"></small></div>
+        <button id="btnLimparToken" class="secundario" type="button">Remover token</button>
+      </div>
+    </section>
+
+    <!-- 2. Destino -->
+    <section id="secRepo" aria-labelledby="tRepo" hidden>
+      <h2 id="tRepo">Destino</h2>
+      <div id="escolhaRepo">
+        <label for="pesquisa">Repositório</label>
+        <input id="pesquisa" type="search" placeholder="Pesquisar" autocomplete="off" autocapitalize="off" spellcheck="false">
+        <p id="estadoRepos" class="nota" role="status"></p>
+        <ul id="listaRepos" class="lista"></ul>
+      </div>
+      <div id="repoAtivo" hidden>
+        <div class="linha resumo">
+          <div><strong id="nomeRepo"></strong><small id="infoRepo"></small></div>
+          <button id="btnMudarRepo" class="secundario" type="button">Mudar</button>
+        </div>
+        <label for="branch">Branch</label>
+        <select id="branch" disabled></select>
+      </div>
+    </section>
+
+    <!-- 3. ZIP -->
+    <section id="secZip" aria-labelledby="tZip" hidden>
+      <h2 id="tZip">Ficheiro ZIP</h2>
+      <!-- "octet-stream" está na lista porque alguns gestores de ficheiros do Android não reconhecem o tipo ZIP -->
+      <input id="zip" class="escondido" type="file" accept=".zip,application/zip,application/x-zip-compressed,application/octet-stream">
+      <label id="largarZip" for="zip" class="escolher"><span id="nomeZip">Escolher ficheiro .zip</span></label>
+      <div id="progZip" class="progresso" hidden>
+        <progress id="barraZip" max="1" value="0" aria-label="Progresso da extração"></progress>
+        <p id="estadoZip" class="nota" role="status"></p>
+      </div>
+      <p id="erroZip" class="aviso erro" role="alert" hidden></p>
+
+      <div id="conteudoZip" hidden>
+        <label id="linhaRaiz" class="opcao">
+          <input id="removerRaiz" type="checkbox" checked>
+          <span id="textoRaiz"></span>
+        </label>
+        <label id="linhaLixo" class="opcao">
+          <input id="ignorarLixo" type="checkbox" checked>
+          <span id="textoLixo"></span>
+        </label>
+        <div class="linha">
+          <p id="contagem" class="nota" role="status"></p>
+          <span class="grupo">
+            <button id="btnTodos" class="discreto" type="button">Todos</button>
+            <button id="btnNenhum" class="discreto" type="button">Nenhum</button>
+          </span>
+        </div>
+        <ul id="listaFicheiros" class="lista ficheiros"></ul>
+        <button id="btnMais" class="secundario largo" type="button" hidden></button>
+      </div>
+    </section>
+
+    <!-- 4. Commit -->
+    <section id="secCommit" aria-labelledby="tCommit" hidden>
+      <h2 id="tCommit">Commit</h2>
+      <label for="mensagem">Mensagem</label>
+      <textarea id="mensagem" rows="2"></textarea>
+      <label class="opcao">
+        <input id="apagar" type="checkbox">
+        <span>Apagar ficheiros no repositório que não estão no ZIP</span>
+      </label>
+      <p id="notaApagar" class="nota" hidden>Vês a lista do que vai ser apagado antes de confirmar. Os ficheiros do ZIP que desmarcaste ou que foram ignorados ficam como estão no repositório.</p>
+    </section>
+  </main>
+
+  <!-- Ação principal sempre ao alcance do polegar -->
+  <div id="barraAcao" class="acao" hidden>
+    <button id="btnRever" class="principal" type="button" disabled>Rever alterações</button>
+  </div>
+
+  <!-- Painel de revisão, envio e resultado -->
+  <dialog id="painel" aria-labelledby="tituloPainel">
+    <h2 id="tituloPainel"></h2>
+    <p id="textoPainel"></p>
+
+    <div id="zonaRevisao" hidden>
+      <div id="avisosRevisao"></div>
+      <div id="gruposRevisao"></div>
+      <label id="linhaConfirmar" class="opcao perigo" hidden>
+        <input id="confirmarApagar" type="checkbox">
+        <span id="textoConfirmar"></span>
+      </label>
+    </div>
+
+    <div id="zonaEnvio" class="progresso" hidden>
+      <progress id="barraEnvio" max="1" value="0" aria-label="Progresso do envio"></progress>
+      <p id="estadoEnvio" class="estado" role="status"></p>
+      <details id="detalheRegisto"><summary>Registo</summary><ol id="registo"></ol></details>
+    </div>
+
+    <div class="botoes">
+      <a id="linkCommit" class="principal" target="_blank" rel="noopener noreferrer" hidden>Ver commit no GitHub</a>
+      <button id="btnConfirmar" class="principal" type="button" hidden></button>
+      <button id="btnFechar" class="secundario" type="button">Voltar</button>
+    </div>
+  </dialog>
+
+  <!-- JSZip 3.10.1 em cópia local: funciona sem CDN e não expõe o token a código externo -->
+  <script src="jszip.min.js" defer></script>
+  <script src="app.js" defer></script>
+</body>
+</html>
